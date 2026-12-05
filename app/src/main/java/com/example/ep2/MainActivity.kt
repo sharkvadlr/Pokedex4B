@@ -11,8 +11,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.view.animation.Animation
 import android.view.animation.RotateAnimation
 import android.widget.Button
@@ -23,6 +25,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.browser.customtabs.CustomTabsIntent
 import androidx.cardview.widget.CardView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.core.app.ActivityCompat
@@ -40,8 +43,15 @@ import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import com.google.android.libraries.identity.googleid.GoogleIdTokenParsingException
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.auth.OAuthProvider
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class MainActivity : AppCompatActivity(), SensorEventListener {
 
@@ -52,6 +62,8 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         private const val CANAL_ID = "canal_general"
         private const val NOTIFICACION_ID = 1
         private const val CODIGO_PERMISO = 100
+        private const val CLIENT_ID_X = "ZndMWGpqcjAxekthMGRTZkhyS1U6MTpjaQ"
+        private const val REDIRECT_URI_X = "pokeapp://callback"
     }
 
     private lateinit var main: ConstraintLayout
@@ -70,6 +82,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     private lateinit var credentialManager: CredentialManager
     private lateinit var btnGoogle: ImageButton
     private lateinit var btnTwitter: ImageButton
+    private var codeVerifierX: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -134,6 +147,13 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         }
 
         crearCanalNoti()
+        procesarIntentX(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        procesarIntentX(intent)
     }
 
     private fun iniciarSesion() {
@@ -210,35 +230,81 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
     }
 
     private fun iniciarSesionTwitter() {
-        val provider = OAuthProvider.newBuilder("twitter.com")
+        val bytes = ByteArray(32)
+        SecureRandom().nextBytes(bytes)
+        codeVerifierX = Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
-        val pendingResultTask = auth.pendingAuthResult
-        if (pendingResultTask != null) {
-            pendingResultTask
-                .addOnSuccessListener {
-                    val usuario = auth.currentUser
-                    Toast.makeText(this, "Bienvenido ${usuario?.displayName}", Toast.LENGTH_SHORT).show()
-                    mostrarNoti("Inicio de sesión con X")
-                    val intent = Intent(this, HomeActivity::class.java)
-                    startActivity(intent)
-                    finish()
+        val digest = MessageDigest.getInstance("SHA-256").digest(codeVerifierX.toByteArray(Charsets.US_ASCII))
+        val codeChallenge = Base64.encodeToString(digest, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+
+        val authUri = Uri.parse("https://x.com/i/oauth2/authorize").buildUpon()
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("client_id", CLIENT_ID_X)
+            .appendQueryParameter("redirect_uri", REDIRECT_URI_X)
+            .appendQueryParameter("scope", "tweet.read users.read offline.access")
+            .appendQueryParameter("state", "estado_seguro_123")
+            .appendQueryParameter("code_challenge", codeChallenge)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .build()
+
+        CustomTabsIntent.Builder().build().launchUrl(this, authUri)
+    }
+
+    private fun procesarIntentX(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "pokeapp" && uri.host == "callback") {
+            val code = uri.getQueryParameter("code")
+            if (code != null) {
+                intercambiarCodigoPorToken(code)
+            } else {
+                Toast.makeText(this, "Autorización de X cancelada", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun intercambiarCodigoPorToken(code: String) {
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val url = URL("https://api.x.com/2/oauth2/token")
+                val body = "code=${URLEncoder.encode(code, "UTF-8")}" +
+                        "&grant_type=authorization_code" +
+                        "&client_id=${URLEncoder.encode(CLIENT_ID_X, "UTF-8")}" +
+                        "&redirect_uri=${URLEncoder.encode(REDIRECT_URI_X, "UTF-8")}" +
+                        "&code_verifier=${URLEncoder.encode(codeVerifierX, "UTF-8")}"
+
+                val conn = (url.openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    doOutput = true
+                    outputStream.write(body.toByteArray(Charsets.UTF_8))
                 }
-                .addOnFailureListener { e ->
-                    Toast.makeText(this, "Error X: ${e.message}", Toast.LENGTH_LONG).show()
+
+                val responseText = conn.inputStream.bufferedReader().readText()
+                val accessToken = JSONObject(responseText).getString("access_token")
+
+                val userConn = (URL("https://api.x.com/2/users/me").openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("Authorization", "Bearer $accessToken")
                 }
-        } else {
-            auth.startActivityForSignInWithProvider(this, provider.build())
-                .addOnSuccessListener {
-                    val usuario = auth.currentUser
-                    Toast.makeText(this, "Bienvenido ${usuario?.displayName}", Toast.LENGTH_SHORT).show()
-                    mostrarNoti("Inicio de sesión con X")
-                    val intent = Intent(this, HomeActivity::class.java)
-                    startActivity(intent)
-                    finish()
+                val userJson = JSONObject(userConn.inputStream.bufferedReader().readText()).getJSONObject("data")
+                val nombreX = userJson.getString("name")
+
+                withContext(Dispatchers.Main) {
+                    auth.signInAnonymously()
+                        .addOnSuccessListener {
+                            Toast.makeText(this@MainActivity, "Bienvenido $nombreX", Toast.LENGTH_SHORT).show()
+                            mostrarNoti("Inicio de sesión con X")
+                            startActivity(Intent(this@MainActivity, HomeActivity::class.java))
+                            finish()
+                        }
+                        .addOnFailureListener { e ->
+                            Toast.makeText(this@MainActivity, "Error Firebase: ${e.message}", Toast.LENGTH_LONG).show()
+                        }
                 }
-                .addOnFailureListener { e ->
-                    Toast.makeText(this, "Error X: ${e.message}", Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) {
+                    Toast.makeText(this@MainActivity, "Error X: ${e.message}", Toast.LENGTH_LONG).show()
                 }
+            }
         }
     }
 
