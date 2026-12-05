@@ -3,8 +3,16 @@ package com.example.ep2
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Build
 import android.os.Bundle
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.ImageView
 import android.widget.TextView
@@ -17,14 +25,15 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.bumptech.glide.Glide
 
-class DetailsActivity : AppCompatActivity() {
+class DetailsActivity : AppCompatActivity(), SensorEventListener {
 
-
-    companion object{
+    companion object {
         private const val CANAL_ID = "canal_general"
         private const val NOTIFICACION_ID = 1
         private const val CODIGO_PERMISO = 100
     }
+
+    private lateinit var main: FrameLayout
     private lateinit var imgPokemonDetalle: ImageView
     private lateinit var btnFavorito: ImageButton
     private lateinit var tvNombrePokemonDetalle: TextView
@@ -33,11 +42,18 @@ class DetailsActivity : AppCompatActivity() {
     private lateinit var db: DatabaseHelper
     private var pokemonFavorito = false
 
+    private lateinit var sensorManager: SensorManager
+    private var sensorLuz: Sensor? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_details)
 
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        sensorLuz = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
+
+        main = findViewById(R.id.main)
         imgPokemonDetalle = findViewById(R.id.imgPokemonDetalle)
         btnFavorito = findViewById(R.id.btnFavorito)
         tvNombrePokemonDetalle = findViewById(R.id.tvNombrePokemonDetalle)
@@ -50,7 +66,6 @@ class DetailsActivity : AppCompatActivity() {
     }
 
     private fun mostrarInformacionPokemon() {
-
         val idPokemonString = intent.getStringExtra("ID_POKEMON") ?: "0"
         val idPokemon = idPokemonString.toLongOrNull() ?: 0L
         val nombrePokemon = intent.getStringExtra("NOMBRE_POKEMON") ?: "Pokémon sin nombre"
@@ -103,52 +118,38 @@ class DetailsActivity : AppCompatActivity() {
                     mostrarNoti()
                 } else {
                     Toast.makeText(this, "Pokemon $nombreFormatted ya se encuentra en favoritos", Toast.LENGTH_SHORT).show()
-
                 }
             }
         }
     }
 
-    private fun crearCanalNoti(){
-
-        //Evaluar el permiso del usuario para manejar notificaciones
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O){
-
+    private fun crearCanalNoti() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val canal = NotificationChannel(
                 CANAL_ID,
                 "Notificaciones generales",
                 NotificationManager.IMPORTANCE_DEFAULT
             )
-
             canal.description = "Canal de envío de notificaciones sobre la BD"
-
-            //Indicar el uso de notificaciones
             val adminNotificaciones = getSystemService(NotificationManager::class.java)
-
             adminNotificaciones.createNotificationChannel(canal)
         }
     }
 
-    private fun mostrarNoti(){
-
-        //VERIFICAR LOS PERMISOS SELECCIONADOS POR EL USUARIO
-        //Si el usuario no ha dado ermiso de enviar notificaciones
-        if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(
-                this, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ){
-
-            //Volver a pedir permiso al usuario
-            ActivityCompat.requestPermissions(this, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
-                com.example.ep2.DetailsActivity.Companion.CODIGO_PERMISO
+    private fun mostrarNoti() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && ContextCompat.checkSelfPermission(
+                this, android.Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            ActivityCompat.requestPermissions(
+                this, arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                CODIGO_PERMISO
             )
             Toast.makeText(this, "Autoriza el envio de notificaciones", Toast.LENGTH_SHORT).show()
-
             return
         }
 
-        val notificacion = NotificationCompat.Builder(this,
-            com.example.ep2.DetailsActivity.Companion.CANAL_ID
-        )
+        val notificacion = NotificationCompat.Builder(this, CANAL_ID)
             .setSmallIcon(R.drawable.pokefav)
             .setContentTitle("Pokedex")
             .setContentText("Un pokemon fue añadido a la base de datos")
@@ -158,10 +159,36 @@ class DetailsActivity : AppCompatActivity() {
 
         NotificationManagerCompat
             .from(this)
-            .notify(
-                com.example.ep2.DetailsActivity.Companion.NOTIFICACION_ID,
-                notificacion
-            )
+            .notify(NOTIFICACION_ID, notificacion)
+    }
 
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
+            val luz = event.values[0]
+
+            if (luz < 35) {
+                main.background?.setColorFilter(Color.parseColor("#555555"), PorterDuff.Mode.MULTIPLY)
+                btnFavorito.background?.setColorFilter(Color.parseColor("#242424"), PorterDuff.Mode.SRC_IN)
+                btnFavorito.imageTintList = ColorStateList.valueOf(Color.parseColor("#E53935"))
+            } else {
+                main.background?.clearColorFilter()
+                btnFavorito.background?.clearColorFilter()
+                btnFavorito.imageTintList = ColorStateList.valueOf(Color.BLACK)
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    override fun onResume() {
+        super.onResume()
+        sensorLuz?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager.unregisterListener(this)
     }
 }

@@ -1,20 +1,31 @@
 package com.example.ep2
 
 import android.content.Intent
-import androidx.credentials.CredentialManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
 import android.view.View
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
 import androidx.lifecycle.lifecycleScope
 import com.bumptech.glide.Glide
-import com.example.ep2.model.Pokemon
 import com.example.ep2.model.PokeResponse
+import com.example.ep2.model.Pokemon
 import com.example.ep2.network.RetrofitClient
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.firebase.auth.FirebaseAuth
@@ -23,7 +34,7 @@ import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
 
-class HomeActivity : AppCompatActivity() {
+class HomeActivity : AppCompatActivity(), SensorEventListener {
 
     private lateinit var tvResultado: TextView
     private lateinit var contenedorPokemon: LinearLayout
@@ -31,11 +42,28 @@ class HomeActivity : AppCompatActivity() {
     private lateinit var credentialManager: CredentialManager
     private lateinit var bottomNavigation: BottomNavigationView
 
+    private lateinit var sensorManager: SensorManager
+    private var sensorLuz: Sensor? = null
+    private lateinit var scrollHome: ScrollView
+    private lateinit var tvPokemon: TextView
+    private var esModoOscuro = false
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_home)
 
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
+            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            v.setPadding(systemBars.left, systemBars.top, systemBars.right, 0)
+            insets
+        }
+
+        sensorManager = getSystemService(SENSOR_SERVICE) as SensorManager
+        sensorLuz = sensorManager.getDefaultSensor(Sensor.TYPE_LIGHT)
+
+        scrollHome = findViewById(R.id.scrollHome)
+        tvPokemon = findViewById(R.id.tvPokemon)
         bottomNavigation = findViewById(R.id.bottomNavigation)
         tvResultado = findViewById(R.id.tvEstado)
         contenedorPokemon = findViewById(R.id.contenedorPokemon)
@@ -53,6 +81,9 @@ class HomeActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         bottomNavigation.selectedItemId = R.id.nav_inicio
+        sensorLuz?.let {
+            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL)
+        }
     }
 
     private fun cargarGeneracionSecuencial(genIdActual: Int, maxGen: Int) {
@@ -77,6 +108,7 @@ class HomeActivity : AppCompatActivity() {
                     val contenedorHorizontal = vistaSeccion.findViewById<LinearLayout>(R.id.contenedorHorizontal)
 
                     tvNombreGeneracion.text = "Generación $genIdActual"
+                    tvNombreGeneracion.setTextColor(if (esModoOscuro) Color.WHITE else Color.BLACK)
                     contenedorPokemon.addView(vistaSeccion)
 
                     val especiesOrdenadas = especies.sortedBy { especie ->
@@ -95,6 +127,7 @@ class HomeActivity : AppCompatActivity() {
                                 false
                             )
 
+                            aplicarTemaATarjeta(vistaPokemon)
                             contenedorHorizontal.addView(vistaPokemon)
                             obtenerYMostrarPokemonIndividual(idEspecie, vistaPokemon)
                         }
@@ -195,6 +228,83 @@ class HomeActivity : AppCompatActivity() {
             val intent = Intent(this@HomeActivity, MainActivity::class.java)
             intent.flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
             startActivity(intent)
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager.unregisterListener(this)
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
+            val luz = event.values[0]
+            val nuevoModoOscuro = luz < 35
+
+            if (nuevoModoOscuro != esModoOscuro) {
+                esModoOscuro = nuevoModoOscuro
+                aplicarTema()
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun aplicarTema() {
+        if (esModoOscuro) {
+            scrollHome.background?.setColorFilter(
+                Color.parseColor("#4A6B58"),
+                PorterDuff.Mode.MULTIPLY
+            )
+
+            tvResultado.setTextColor(Color.LTGRAY)
+            tvPokemon.setTextColor(Color.WHITE)
+
+            bottomNavigation.setBackgroundColor(Color.parseColor("#8B1A1A"))
+            bottomNavigation.itemIconTintList = ColorStateList.valueOf(Color.WHITE)
+            bottomNavigation.itemActiveIndicatorColor = ColorStateList.valueOf(Color.parseColor("#33FFFFFF"))
+        } else {
+            scrollHome.background?.clearColorFilter()
+            tvResultado.setTextColor(Color.BLACK)
+            tvPokemon.setTextColor(Color.BLACK)
+
+            bottomNavigation.setBackgroundColor(ContextCompat.getColor(this, R.color.redPokemon))
+            bottomNavigation.itemIconTintList = ColorStateList.valueOf(Color.BLACK)
+            bottomNavigation.itemActiveIndicatorColor = null
+        }
+
+        actualizarColorElementosDinamicos()
+    }
+
+    private fun actualizarColorElementosDinamicos() {
+        val colorTexto = if (esModoOscuro) Color.WHITE else Color.BLACK
+        for (i in 0 until contenedorPokemon.childCount) {
+            val vistaSeccion = contenedorPokemon.getChildAt(i)
+            val tvTituloGen = vistaSeccion.findViewById<TextView>(R.id.tvTitulo)
+            tvTituloGen?.setTextColor(colorTexto)
+
+            val contenedorHorizontal = vistaSeccion.findViewById<LinearLayout>(R.id.contenedorHorizontal)
+            if (contenedorHorizontal != null) {
+                for (j in 0 until contenedorHorizontal.childCount) {
+                    val vistaPokemon = contenedorHorizontal.getChildAt(j)
+                    aplicarTemaATarjeta(vistaPokemon)
+                }
+            }
+        }
+    }
+
+    private fun aplicarTemaATarjeta(vistaPokemon: View) {
+        val tvNombrePokemon = vistaPokemon.findViewById<TextView>(R.id.tvNombrePokemon)
+        val tvIdPokemon = vistaPokemon.findViewById<TextView>(R.id.tvIDPokemon)
+
+        if (esModoOscuro) {
+            vistaPokemon.background?.mutate()?.setColorFilter(Color.parseColor("#1E1E1E"), PorterDuff.Mode.SRC_IN)
+            tvNombrePokemon?.setTextColor(Color.WHITE)
+            tvIdPokemon?.setTextColor(Color.parseColor("#BBBBBB"))
+        } else {
+            vistaPokemon.background?.mutate()?.clearColorFilter()
+            tvNombrePokemon?.setTextColor(Color.BLACK)
+            tvIdPokemon?.setTextColor(Color.BLACK)
         }
     }
 }
