@@ -97,7 +97,7 @@ class DetailsActivity : AppCompatActivity(), SensorEventListener {
 
         btnFavorito.setOnClickListener {
             if (pokemonFavorito) {
-                val eliminado = db.eliminarAlbumFavorito(idPokemon)
+                val eliminado = db.eliminarPokemonFavorito(idPokemon)
                 btnFavorito.setImageResource(R.drawable.no_favorite)
                 if (eliminado) {
                     pokemonFavorito = !pokemonFavorito

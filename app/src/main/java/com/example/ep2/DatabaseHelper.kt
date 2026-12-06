@@ -119,7 +119,7 @@ class DatabaseHelper (context: Context) : SQLiteOpenHelper (
         return resultado != -1L
     }
 
-    fun eliminarAlbumFavorito(idPokemon: Long) : Boolean{
+    fun eliminarPokemonFavorito(idPokemon: Long) : Boolean{
         val db = writableDatabase
 
         val filas_afectadas = db.delete(
