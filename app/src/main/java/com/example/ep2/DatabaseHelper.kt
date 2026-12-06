@@ -14,7 +14,7 @@ class DatabaseHelper (context: Context) : SQLiteOpenHelper (
 ){
     companion object{
         private const val DATABASE_NAME = "pokedex.bd"
-        private const val DATABASE_VERSION = 2
+        private const val DATABASE_VERSION = 3
 
         private const val TABLE_USUARIOS = "usuarios"
         private const val COL_ID = "id"
